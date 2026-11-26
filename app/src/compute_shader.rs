@@ -1,6 +1,6 @@
-use std::{borrow::Cow, mem, num::NonZero, sync::mpsc::channel};
+use std::{borrow::Cow, mem, sync::mpsc::channel};
 
-use bevy::{ecs::resource::Resource, log::info_span, render::{render_resource::{BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, ComputePipeline, MapMode, PipelineLayoutDescriptor, PollType, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages}, renderer::{RenderDevice, RenderQueue}}};
+use bevy::{ecs::resource::Resource, log::info_span, render::{render_resource::{BindGroup, BindGroupEntry, BindGroupLayout, Buffer, BufferDescriptor, BufferUsages, ComputePipeline, MapMode, PollType, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource}, renderer::{RenderDevice, RenderQueue}}};
 use biosim_core::{world::Cell, WORLD_WIDTH};
 use ndarray::{ArrayBase, ArrayView, Dim, OwnedRepr, SliceArg};
 
@@ -147,33 +147,9 @@ impl BiosimComputeShader {
             mapped_at_creation: false,
         });
 
-        // It seems like rust-gpu doesn't quite mark the SPIR-V it generates correctly or something, because wgpu can't
-        // infer the layout correctly, which is why we are manually building it and passing it here.
-        let bind_group_layout = render_device.create_bind_group_layout(Some("bind group layout"), &[
-            BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::COMPUTE | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(input_buffer.size()).unwrap()) },
-                count: None,
-            },
-            BindGroupLayoutEntry {
-                binding: 1,
-                visibility: ShaderStages::COMPUTE | ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(output_buffer.size()).unwrap()) },
-                count: None,
-            },
-        ]);
-        let pipeline_layout = render_device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("pipeline layout"),
-            bind_group_layouts: &[
-                Some(&*bind_group_layout)
-            ],
-            immediate_size: 0,
-        });
-
         let pipeline = render_device.create_compute_pipeline(&RawComputePipelineDescriptor {
             label: Some("Main compute pipeline"),
-            layout: Some(&pipeline_layout),
+            layout: None, // infer
             module: &shader,
             entry_point: Some("main"),
             compilation_options: Default::default(),

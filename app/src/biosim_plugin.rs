@@ -1,4 +1,4 @@
-use std::{path::Path, thread::{self, JoinHandle}, vec};
+use std::{path::Path, thread::{self, JoinHandle}};
 
 use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
