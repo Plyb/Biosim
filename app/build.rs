@@ -15,7 +15,7 @@ fn main() -> anyhow::Result<()> {
     let features = if cfg!(feature = "rect_grid") { vec!["rect_grid".to_string()] } else { vec![] };
 
     let mut builder = backend
-        .to_spirv_builder(shader_crate, "spirv-unknown-vulkan1.1")
+        .to_spirv_builder(shader_crate, "spirv-unknown-vulkan1.2")
         .shader_crate_features(features);
     // Emit `cargo::rustc-env=biosim_rust_shader.spv=<path>` so the app can `env!()` it.
     builder.build_script.env_shader_spv_path = Some(true);
