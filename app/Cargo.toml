@@ -13,7 +13,11 @@ wgpu = "0.19.4"
 bytemuck = "1.23.2"
 
 [build-dependencies]
-spirv-builder = { version = "0.9" }
+cargo-gpu-install = "0.11"
+anyhow = "1"
+
+[lints]
+workspace = true
 
 [features]
 cpu = []

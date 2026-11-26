@@ -1,7 +1,6 @@
 [toolchain]
-channel = "nightly-2024-11-22"
-components = ["rust-src", "rustc-dev", "llvm-tools"]
-# commit_hash = b19329a37cedf2027517ae22c87cf201f93d776e
-
-# Whenever changing the nightly channel, update the commit hash above, and make
-# sure to change `REQUIRED_TOOLCHAIN` in `crates/rustc_codegen_spirv/build.rs` also.
+# The workspace builds on stable. The shader crate's nightly is managed by cargo-gpu
+# (see app/build.rs), so it doesn't need to be listed here.
+channel = "1.100.0"
+# rust-src: needed by rust-analyzer for std hovers/completions. rustfmt/clippy: formatter and linter.
+components = ["rust-src", "rustfmt", "clippy"]
