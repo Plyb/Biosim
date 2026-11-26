@@ -1,5 +1,5 @@
 ## Dependencies
-You'll need to place this repo in a directory together with the rust-gpu repo because of some versioning complexities.
+Just [rustup](https://rustup.rs/). The workspace builds on the stable toolchain pinned in `rust-toolchain.toml`. The shader crate is compiled by rust-gpu, which needs a specific nightly; `app/build.rs` uses cargo-gpu to install that nightly and the rust-gpu backend into a cache on the first build, so the first build takes a few extra minutes.
 
 ## Running
 Dev mode: `cargo run`

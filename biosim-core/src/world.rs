@@ -1,7 +1,7 @@
 use core::ops;
 
 use bytemuck::{Pod, Zeroable};
-use rand::{distributions::{Distribution, Standard}, Rng};
+use rand::{distr::{Distribution, StandardUniform}, Rng, RngExt};
 
 use crate::WORLD_WIDTH;
 
@@ -30,9 +30,9 @@ impl Default for Cell {
     }
 }
 
-impl Distribution<Cell> for Standard {
+impl Distribution<Cell> for StandardUniform {
     fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> Cell {
-        match rng.gen_range(0..=1) {
+        match rng.random_range(0..=1) {
             0 => Cell::Dead,
             _ => Cell::Alive,
         }

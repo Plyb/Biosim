@@ -1,3 +1,12 @@
+# 2026-11-26
+
+1. rust-gpu 0.11 is on crates.io again and ships cargo-gpu. Using `cargo-gpu-install` from `build.rs` installs the backend's pinned nightly and builds `rustc_codegen_spirv` in a separate cache, so the workspace itself can stay on stable. No more sibling rust-gpu checkout or `[patch.crates-io]`, and no more `-Zshare-generics` linker workaround (that was only needed because the backend was being linked inside this workspace).
+2. `biosim-core` is compiled by both toolchains: stable for the CPU and the shader nightly for the GPU. Anything stabilized after the shader nightly's date breaks the shader build, so bump `spirv-std` whenever the stable pin gets bumped.
+3. The shader crate is excluded from the workspace so it can keep its own `Cargo.lock`; the two toolchains otherwise fight over the lockfile.
+4. "Passthrough" means wgpu hands SPIR-V straight to the Vulkan driver without parsing it. The old compute shader used passthrough, which is why wgpu couldn't infer the bind group layout: it never read the shader. Through the normal path, naga parses and validates the SPIR-V, which caught a binding declared read-write in the layout but read-only in the shader.
+5. Bevy 0.17+ refuses to load assets by absolute path from outside `assets/`. A shader built into `target/` can instead be embedded with `include_bytes!` and registered under a fixed `uuid_handle!`.
+6. `cargo update` can matter beyond just bumping versions: a stale lockfile had `gpu-allocator` reusing an older `windows` crate than wgpu-hal expected, which looked like a compile error inside wgpu.
+
 # 2025-08-28
 
 1. You can mutably update an image in the version of bevy I'm using through a convoluted path of removing it from the assets, converting it to a DynamicImage and mutating that before adding it back. This is quite a bit faster than creating a fresh image each time, however, it does cause a significant hitch in bevy's internals with very large images. I think the only way around this is going to be updating the image from the GPU, which means bevy and vulkano need to share a buffer... might be time to bite the bullet and learn about bevy's rendering pipeline.
