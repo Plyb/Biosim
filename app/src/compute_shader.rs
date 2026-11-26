@@ -1,9 +1,8 @@
-use std::{mem, num::NonZero, sync::mpsc::channel};
+use std::{borrow::Cow, mem, num::NonZero, sync::mpsc::channel};
 
-use bevy::{ecs::system::Resource, log::info_span, render::{render_resource::{Buffer, ComputePipeline}, renderer::{RenderDevice, RenderQueue}}};
+use bevy::{ecs::resource::Resource, log::info_span, render::{render_resource::{BindGroup, BindGroupEntry, BindGroupLayout, BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages, ComputePipeline, MapMode, PipelineLayoutDescriptor, PollType, RawComputePipelineDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages}, renderer::{RenderDevice, RenderQueue}}};
 use biosim_core::{world::Cell, WORLD_WIDTH};
 use ndarray::{ArrayBase, ArrayView, Dim, OwnedRepr, SliceArg};
-use wgpu::{BindGroup, BindGroupLayoutEntry, BufferDescriptor, PipelineLayoutDescriptor, ShaderStages};
 
 #[derive(Resource)]
 pub struct BiosimComputeShader {
@@ -31,7 +30,7 @@ impl BiosimComputeShader {
 
         let gpu_execution_span = info_span!("gpu").entered();
         self.render_queue.submit([encoder.finish()]);        
-        self.render_device.poll(wgpu::Maintain::Wait);
+        self.render_device.poll(PollType::wait_indefinitely()).unwrap();
         gpu_execution_span.exit();
     }
 
@@ -45,37 +44,35 @@ impl BiosimComputeShader {
     }
 
     fn create_bind_group(render_device: &RenderDevice, pipeline: &ComputePipeline, input_buffer: &Buffer, output_buffer: &Buffer) -> BindGroup {
-        render_device.wgpu_device().create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
+        render_device.create_bind_group(
+            None,
+            &BindGroupLayout::from(pipeline.get_bind_group_layout(0)),
+            &[
+                BindGroupEntry {
                     binding: 0,
                     resource: input_buffer.as_entire_binding()
                 },
-                wgpu::BindGroupEntry {
+                BindGroupEntry {
                     binding: 1,
                     resource: output_buffer.as_entire_binding()
                 },
             ]
-        })
+        )
     }
 
     pub fn copy_to_buffer(&self, input: &[Cell]) {
         let _copy_span = info_span!("copy_to_buffer");
         {
-            self.map_buffer(&self.staging_input_buffer, wgpu::MapMode::Write);
+            self.map_buffer(&self.staging_input_buffer, MapMode::Write);
 
-            let mut content = self.staging_input_buffer.slice(..).get_mapped_range_mut();
-            for (src, dst) in bytemuck::cast_slice(input).iter().zip(content.iter_mut()) {
-                *dst = *src;
-            }
+            let mut content = self.staging_input_buffer.slice(..).get_mapped_range_mut().unwrap();
+            content.copy_from_slice(bytemuck::cast_slice(input));
         }
         let mut encoder = self.render_device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&self.staging_input_buffer, 0, &self.input_buffer, 0, self.staging_input_buffer.size());
         self.staging_input_buffer.unmap();
         self.render_queue.submit([encoder.finish()]);
-        self.render_device.poll(wgpu::Maintain::Wait);
+        self.render_device.poll(PollType::wait_indefinitely()).unwrap();
     }
 
     #[allow(dead_code)]
@@ -84,12 +81,12 @@ impl BiosimComputeShader {
         let mut encoder = self.render_device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&self.output_buffer, 0, &self.staging_output_buffer, 0, self.output_buffer.size());
         self.render_queue.submit([encoder.finish()]);
-        self.render_device.poll(wgpu::Maintain::Wait);
+        self.render_device.poll(PollType::wait_indefinitely()).unwrap();
 
         let chunk_from_gpu = {
-            self.map_buffer(&self.staging_output_buffer, wgpu::MapMode::Read);
+            self.map_buffer(&self.staging_output_buffer, MapMode::Read);
 
-            let output_data = self.staging_output_buffer.slice(..).get_mapped_range();
+            let output_data = self.staging_output_buffer.slice(..).get_mapped_range().unwrap();
 
             let gpu_chunk_lock = info_span!("gpu_chunk").entered();
             let bytes_from_gpu = ArrayView::from_shape((WORLD_WIDTH, WORLD_WIDTH, mem::size_of::<Cell>()), &output_data).unwrap();
@@ -105,17 +102,22 @@ impl BiosimComputeShader {
         chunk_from_gpu
     }
 
-    fn map_buffer(&self, buffer: &Buffer, mode: wgpu::MapMode) {
+    fn map_buffer(&self, buffer: &Buffer, mode: MapMode) {
         let (tx, rx) = channel();
         buffer.slice(..).map_async(mode, move |result| {
             tx.send(result).unwrap()
         });
-        self.render_device.poll(wgpu::Maintain::Wait);
+        self.render_device.poll(PollType::wait_indefinitely()).unwrap();
         rx.recv().unwrap().unwrap();
     }
 
     pub fn new(buffer_length: usize, render_device: RenderDevice, render_queue: RenderQueue) -> BiosimComputeShader {
-        let shader = unsafe { render_device.wgpu_device().create_shader_module_spirv(&wgpu::include_spirv_raw!(env!("biosim_rust_shader.spv"))) };
+        // SPIR-V is a stream of u32 words; include_bytes! gives unaligned u8s, so copy into an aligned Vec<u32>.
+        let spirv_words: Vec<u32> = bytemuck::pod_collect_to_vec(include_bytes!(env!("biosim_rust_shader.spv")));
+        let shader = unsafe { render_device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("biosim compute shader"),
+            source: ShaderSource::SpirV(Cow::Owned(spirv_words)),
+        }) };
 
         // wgpu wants us to use staging buffers to transfer data between the cpu and gpu. Beyond our staging
         // buffers, we have two buffers to form a swappable buffer pair, where input is treated as readonly
@@ -123,25 +125,25 @@ impl BiosimComputeShader {
         let staging_input_buffer = render_device.create_buffer(&BufferDescriptor {
             label: Some("staging in"),
             size: (buffer_length * mem::size_of::<Cell>()) as u64,
-            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let input_buffer = render_device.create_buffer(&BufferDescriptor {
             label: Some("buffer a"),
             size: staging_input_buffer.size(),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false
         });
         let output_buffer = render_device.create_buffer(&BufferDescriptor {
             label: Some("buffer b"),
             size: input_buffer.size(),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let staging_output_buffer = render_device.create_buffer(&BufferDescriptor {
             label: Some("staging out"),
             size: output_buffer.size(),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
 
@@ -151,29 +153,31 @@ impl BiosimComputeShader {
             BindGroupLayoutEntry {
                 binding: 0,
                 visibility: ShaderStages::COMPUTE | ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(input_buffer.size()).unwrap()) },
+                ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(input_buffer.size()).unwrap()) },
                 count: None,
             },
             BindGroupLayoutEntry {
                 binding: 1,
                 visibility: ShaderStages::COMPUTE | ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(output_buffer.size()).unwrap()) },
+                ty: BindingType::Buffer { ty: BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: Some(NonZero::new(output_buffer.size()).unwrap()) },
                 count: None,
             },
         ]);
         let pipeline_layout = render_device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("pipeline layout"),
             bind_group_layouts: &[
-                &bind_group_layout
+                Some(&*bind_group_layout)
             ],
-            push_constant_ranges: &[]
+            immediate_size: 0,
         });
 
-        let pipeline = render_device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = render_device.create_compute_pipeline(&RawComputePipelineDescriptor {
             label: Some("Main compute pipeline"),
             layout: Some(&pipeline_layout),
             module: &shader,
-            entry_point: "main",
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
         });
         let bind_group = Self::create_bind_group(&render_device, &pipeline, &input_buffer, &output_buffer);
 

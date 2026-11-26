@@ -1,6 +1,6 @@
 use std::{path::Path, thread::{self, JoinHandle}, vec};
 
-use bevy::{app::{App, Plugin, Startup, Update}, asset::Assets, core_pipeline::core_2d::Camera2dBundle, ecs::{component::Component, system::{Commands, Query, Res, ResMut, Resource}}, render::{mesh::Mesh, render_resource::{AsBindGroup, Buffer, ShaderRef}, renderer::{RenderDevice, RenderQueue}}, sprite::{Material2d, Material2dPlugin, MaterialMesh2dBundle}, time::{Time, Timer, TimerMode}};
+use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
 use biosim_core::{world::Cell, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
 use bytemuck::cast_slice;
@@ -13,8 +13,15 @@ use bevy::prelude::*;
 
 pub struct BiosimPlugin;
 
+const WORLD_SHADER: Handle<Shader> = uuid_handle!("fe94f12e-9c5e-4493-b758-599571ad5e29");
+
 impl Plugin for BiosimPlugin {
     fn build(&self, app: &mut App) {
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(
+            WORLD_SHADER.id(),
+            Shader::from_spirv(include_bytes!(env!("biosim_rust_shader.spv")).as_slice(), "biosim_rust_shader.spv"),
+        ).unwrap();
+
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .add_systems(Startup, setup)
@@ -28,7 +35,7 @@ struct WorldTickTimer(Timer);
 const SNAPSHOT_PATH: &str = "./snapshots";
 
 fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<WorldMaterial>>, render_device: Res<RenderDevice>, render_queue: Res<RenderQueue>) {
-    commands.spawn(Camera2dBundle::default())
+    commands.spawn(Camera2d)
         .insert(PanCam::default());
 
     let cells = new_random();
@@ -40,11 +47,10 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     let world_material = WorldMaterial { buffer: compute_shader.get_cells_buffer() };
     commands.insert_resource(compute_shader);
 
-    commands.spawn(MaterialMesh2dBundle {
-        mesh: meshes.add(Rectangle::from_size(Vec2 { x: WORLD_WIDTH as f32 * WORLD_WIDTH_MULTIPLER, y: WORLD_WIDTH as f32 })).into(),
-        material: materials.add(world_material),
-        ..default()
-    }).insert(world_component);
+    commands.spawn((
+        Mesh2d(meshes.add(Rectangle::from_size(Vec2 { x: WORLD_WIDTH as f32 * WORLD_WIDTH_MULTIPLER, y: WORLD_WIDTH as f32 }))),
+        MeshMaterial2d(materials.add(world_material)),
+    )).insert(world_component);
 
     std::fs::remove_dir_all(SNAPSHOT_PATH).unwrap();
     std::fs::create_dir(SNAPSHOT_PATH).unwrap();
@@ -63,7 +69,7 @@ struct WorldMaterial {
 
 impl Material2d for WorldMaterial {
     fn fragment_shader() -> ShaderRef {
-        env!("biosim_rust_shader.spv").into()
+        WORLD_SHADER.into()
     }
 }
 
@@ -76,7 +82,7 @@ fn update_world(
     mut materials: ResMut<Assets<WorldMaterial>>,
     mut timer: ResMut<WorldTickTimer>,
     time: Res<Time>,
-    mut world_query: Query<(&mut WorldComponent, &Handle<WorldMaterial>)>,
+    mut world_query: Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
     mut compute_shader: ResMut<BiosimComputeShader>,
     mut snapshot_manager: ResMut<SnapshotManager>,
 ) {
@@ -86,7 +92,7 @@ fn update_world(
     let _true_update_world_span = info_span!("update_world_past_timer").entered();
 
     for (mut world_component, mesh_handle) in &mut world_query {
-        let Some(world_material) = materials.get_mut(mesh_handle.id()) else {
+        let Some(mut world_material) = materials.get_mut(mesh_handle.id()) else {
             break;
         };
 
