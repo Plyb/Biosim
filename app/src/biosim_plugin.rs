@@ -1,13 +1,14 @@
 use std::{path::Path, thread::{self, JoinHandle}};
 
-use bevy::{asset::{uuid_handle}, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
-use bevy_pancam::{PanCam, PanCamPlugin};
+use bevy::{asset::uuid_handle, picking::hover::HoverMap, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
+use bevy_pancam::{PanCam, PanCamPlugin, PanCamSystems};
 use biosim_core::{world::Cell, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
 use bytemuck::cast_slice;
 use ndarray::s;
 
 use crate::world::{new_random, tick};
 use crate::compute_shader::BiosimComputeShader;
+use crate::ui::control_bar;
 use bevy::prelude::*;
 
 
@@ -25,7 +26,7 @@ impl Plugin for BiosimPlugin {
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .add_systems(Startup, setup)
-        .add_systems(Update, update);
+        .add_systems(Update, (update, block_pan_over_ui.before(PanCamSystems)));
     }
 }
 
@@ -51,6 +52,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
         Mesh2d(meshes.add(Rectangle::from_size(Vec2 { x: WORLD_WIDTH as f32 * WORLD_WIDTH_MULTIPLER, y: WORLD_WIDTH as f32 }))),
         MeshMaterial2d(materials.add(world_material)),
     )).insert(world_component);
+
+
+    commands.spawn_scene(control_bar());
 
     std::fs::remove_dir_all(SNAPSHOT_PATH).unwrap();
     std::fs::create_dir(SNAPSHOT_PATH).unwrap();
@@ -159,5 +163,23 @@ fn save_snapshot_if_needed(
         });
         snapshot_manager.saving_handle = Some(handle);
         snapshot_manager.timer.reset();
+    }
+}
+
+fn pointer_over_ui(hover_map: &HoverMap, nodes: &Query<(), With<Node>>) -> bool {
+    hover_map.values().flat_map(|hits| hits.keys()).any(|e| nodes.contains(*e))
+}
+
+fn block_pan_over_ui(
+    mouse: Res<ButtonInput<MouseButton>>,
+    hover_map: Res<HoverMap>,
+    nodes: Query<(), With<Node>>,
+    mut cams: Query<&mut PanCam>,
+) {
+    for mut cam in &mut cams {
+        let held = cam.grab_buttons.iter().any(|b| mouse.pressed(*b) && !mouse.just_pressed(*b));
+        if !held {
+            cam.enabled = !pointer_over_ui(&hover_map, &nodes);
+        }
     }
 }

@@ -7,6 +7,7 @@ use biosim_plugin::BiosimPlugin;
 mod world;
 mod biosim_plugin;
 mod compute_shader;
+mod ui;
 
 fn main() {
     App::new()
