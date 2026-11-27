@@ -1,4 +1,4 @@
-use std::{io, path::{Path, PathBuf}, thread::{self, JoinHandle}};
+use std::{io, path::{Path, PathBuf}, thread::{self, JoinHandle}, time::Duration};
 
 use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
@@ -25,13 +25,38 @@ impl Plugin for BiosimPlugin {
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .init_resource::<SnapshotIndex>()
+        .init_resource::<SimClock>()
+        .init_resource::<LoadedSnapshot>()
+        .add_observer(on_load_snapshot)
         .add_systems(Startup, setup)
         .add_systems(Update, (
+            advance_sim_clock.before(update_world).before(save_snapshot_if_needed),
             update_world,
             save_snapshot_if_needed,
         ));
     }
 }
+
+/// How far the simulation has run. Bevy's `Time` can't be moved backwards, and loading a
+/// snapshot needs to rewind, so the simulation keeps its own clock driven by `Time`'s delta.
+#[derive(Resource, Default)]
+pub(crate) struct SimClock {
+    pub(crate) elapsed: Duration,
+}
+
+fn advance_sim_clock(time: Res<Time>, mut sim_clock: ResMut<SimClock>) {
+    sim_clock.elapsed += time.delta();
+}
+
+/// Request to replace the running simulation with the snapshot at this position in `SnapshotIndex`.
+#[derive(Event)]
+pub(crate) struct LoadSnapshot {
+    pub(crate) index: usize,
+}
+
+/// Index into `SnapshotIndex` of the most recently loaded snapshot.
+#[derive(Resource, Default)]
+pub(crate) struct LoadedSnapshot(pub(crate) Option<usize>);
 
 #[derive(Resource)]
 struct WorldTickTimer(Timer);
@@ -100,6 +125,8 @@ struct SnapshotManager {
 pub(crate) struct SnapshotRecord {
     pub(crate) path: PathBuf,
     pub(crate) metadata: SnapshotMetadata,
+    /// Set when an earlier snapshot was loaded, so this one belongs to a run that was abandoned.
+    pub(crate) superseded: bool,
 }
 
 /// Snapshots that have finished writing to disk, oldest first.
@@ -154,11 +181,16 @@ fn save_snapshot_if_needed(
    mut snapshot_index: ResMut<SnapshotIndex>,
    world_query: Query<&WorldComponent>,
    time: Res<Time>,
+   sim_clock: Res<SimClock>,
 ) {
     if snapshot_manager.saving_handle.as_ref().is_some_and(|handle| handle.is_finished()) {
         let handle = snapshot_manager.saving_handle.take().unwrap();
         match handle.join().unwrap() {
-            Ok(record) => snapshot_index.0.push(record),
+            Ok(mut record) => {
+                // A save that was still writing when an earlier snapshot was loaded belongs to the abandoned run.
+                record.superseded = Duration::from_millis(record.metadata.time_ms) > sim_clock.elapsed;
+                snapshot_index.0.push(record);
+            }
             Err(err) => error!("failed to save snapshot: {err}"),
         }
     }
@@ -176,16 +208,55 @@ fn save_snapshot_if_needed(
     // Read back the cells and the generation in the same system so they always describe the same tick.
     let cells = compute_shader.read_back(s![..,..]);
     let metadata = SnapshotMetadata {
-        time_ms: time.elapsed().as_millis() as u64,
+        time_ms: sim_clock.elapsed.as_millis() as u64,
         generation: world_component.metadata.generation,
     };
     let path = Path::new(SNAPSHOT_PATH).join(metadata.time_ms.to_string());
     let handle = thread::spawn(move || {
         let cells_flat = cells.flatten();
         snapshot_format::write(&path, &metadata, cells_flat.as_slice().unwrap())?;
-        Ok(SnapshotRecord { path, metadata })
+        Ok(SnapshotRecord { path, metadata, superseded: false })
     });
     snapshot_manager.saving_handle = Some(handle);
     snapshot_manager.timer.reset();
+}
+
+fn on_load_snapshot(
+    load: On<LoadSnapshot>,
+    mut snapshot_index: ResMut<SnapshotIndex>,
+    mut loaded_snapshot: ResMut<LoadedSnapshot>,
+    mut sim_clock: ResMut<SimClock>,
+    mut tick_timer: ResMut<WorldTickTimer>,
+    mut snapshot_manager: ResMut<SnapshotManager>,
+    mut world_query: Query<&mut WorldComponent>,
+    compute_shader: Res<BiosimComputeShader>,
+) {
+    let Some(record) = snapshot_index.0.get(load.index) else {
+        error!("no snapshot at index {}", load.index);
+        return;
+    };
+    let (metadata, cells) = match snapshot_format::read(&record.path) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            error!("failed to load snapshot {}: {err}", record.path.display());
+            return;
+        }
+    };
+    let Ok(mut world_component) = world_query.single_mut() else {
+        return;
+    };
+
+    compute_shader.copy_to_buffer(&cells);
+    world_component.cells = cells;
+    world_component.metadata = WorldMetadata { generation: metadata.generation };
+
+    sim_clock.elapsed = Duration::from_millis(metadata.time_ms);
+    tick_timer.0.reset();
+    snapshot_manager.timer.reset();
+
+    for later in snapshot_index.0.iter_mut().filter(|other| other.metadata.time_ms > metadata.time_ms) {
+        later.superseded = true;
+    }
+    loaded_snapshot.0 = Some(load.index);
 }
 

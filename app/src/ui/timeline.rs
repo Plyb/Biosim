@@ -1,6 +1,10 @@
-use bevy::prelude::*;
+use bevy::{
+    picking::{cursor::EntityCursor, events::PointerClick},
+    prelude::*,
+    window::SystemCursorIcon,
+};
 
-use crate::biosim_plugin::SnapshotIndex;
+use crate::biosim_plugin::{LoadSnapshot, LoadedSnapshot, SimClock, SnapshotIndex};
 
 use super::{ACCENT, PANEL, PANEL_RAISED, ROW_HEIGHT, TEXT_COLOR};
 
@@ -12,6 +16,9 @@ const PLAYHEAD_HEIGHT: f32 = 16.0;
 const MIN_WIDTH: f32 = 60.0;
 // 35% accent mixed into PANEL_RAISED.
 const TRACK_FILL: Color = Color::srgb_u8(0xc0, 0xb6, 0xe4);
+const SUPERSEDED_ALPHA: f32 = 0.35;
+// Leaves room past the latest marker so it isn't clipped at the right edge.
+const MARKER_HEADROOM: f32 = 1.04;
 
 // The timeline always spans at least this long, and keeps some headroom past the current time
 // so the playhead doesn't sit flush against the right edge.
@@ -29,7 +36,8 @@ pub struct TimelineMarkers;
 
 #[derive(Component, Clone, Default)]
 pub struct TimelineMarker {
-    time_secs: f32,
+    /// Position of this marker's snapshot in `SnapshotIndex`.
+    index: usize,
 }
 
 pub(super) fn timeline() -> impl Scene {
@@ -88,11 +96,13 @@ pub(super) fn timeline() -> impl Scene {
             }
             BackgroundColor(ACCENT)
             TimelinePlayhead
+            // Let clicks through to a marker underneath the playhead.
+            Pickable::IGNORE
         ]
     }
 }
 
-fn marker(time_secs: f32) -> impl Bundle {
+fn marker(index: usize) -> impl Bundle {
     (
         Node {
             position_type: PositionType::Absolute,
@@ -106,21 +116,46 @@ fn marker(time_secs: f32) -> impl Bundle {
         },
         BackgroundColor(PANEL),
         BorderColor::all(TEXT_COLOR),
-        TimelineMarker { time_secs },
+        EntityCursor::System(SystemCursorIcon::Pointer),
+        TimelineMarker { index },
     )
 }
 
+fn on_marker_click(click: On<PointerClick>, markers: Query<&TimelineMarker>, mut commands: Commands) {
+    if let Ok(marker) = markers.get(click.entity) {
+        commands.trigger(LoadSnapshot { index: marker.index });
+    }
+}
+
+fn marker_colors(index: usize, superseded: bool, loaded: Option<usize>) -> (Color, Color) {
+    if loaded == Some(index) {
+        (ACCENT, ACCENT)
+    } else if superseded {
+        (PANEL, TEXT_COLOR.with_alpha(SUPERSEDED_ALPHA))
+    } else {
+        (PANEL, TEXT_COLOR)
+    }
+}
+
 pub(super) fn update_timeline(
-    time: Res<Time>,
+    sim_clock: Res<SimClock>,
     snapshot_index: Res<SnapshotIndex>,
+    loaded_snapshot: Res<LoadedSnapshot>,
     containers: Query<Entity, With<TimelineMarkers>>,
-    mut markers: Query<(&TimelineMarker, &mut Node), (Without<TimelineFill>, Without<TimelinePlayhead>)>,
+    mut markers: Query<
+        (&TimelineMarker, &mut Node, &mut BackgroundColor, &mut BorderColor),
+        (Without<TimelineFill>, Without<TimelinePlayhead>),
+    >,
     mut fills: Query<&mut Node, (With<TimelineFill>, Without<TimelinePlayhead>)>,
     mut playheads: Query<&mut Node, (With<TimelinePlayhead>, Without<TimelineFill>)>,
     mut commands: Commands,
 ) {
-    let now = time.elapsed_secs();
-    let span = (now * HEADROOM).max(MIN_SPAN_SECS);
+    let now = sim_clock.elapsed.as_secs_f32();
+    // Superseded snapshots can be later than now, so the span has to cover them too.
+    let latest_snapshot = snapshot_index.0.iter()
+        .map(|record| record.metadata.time_ms as f32 / 1000.0)
+        .fold(0.0, f32::max);
+    let span = (now * HEADROOM).max(latest_snapshot * MARKER_HEADROOM).max(MIN_SPAN_SECS);
     let now_percent = percent(now / span * 100.0);
 
     for mut fill in &mut fills {
@@ -129,8 +164,22 @@ pub(super) fn update_timeline(
     for mut playhead in &mut playheads {
         playhead.left = now_percent;
     }
-    for (marker, mut node) in &mut markers {
-        node.left = percent(marker.time_secs / span * 100.0);
+    for (marker, mut node, mut background_color, mut border_color) in &mut markers {
+        let Some(record) = snapshot_index.0.get(marker.index) else {
+            continue;
+        };
+        node.left = percent(record.metadata.time_ms as f32 / 1000.0 / span * 100.0);
+
+        // Bevy draws the background inside the border, so a same-colored fill and border leave a
+        // faint seam where their antialiased edges meet. A solid marker is drawn by the fill alone.
+        let border_width = if loaded_snapshot.0 == Some(marker.index) { 0.0 } else { MARKER_BORDER };
+        if node.border.left != px(border_width) {
+            node.border = UiRect::all(px(border_width));
+        }
+
+        let (background, border) = marker_colors(marker.index, record.superseded, loaded_snapshot.0);
+        background_color.set_if_neq(BackgroundColor(background));
+        border_color.set_if_neq(BorderColor::all(border));
     }
 
     // The index only ever grows, so any records past the markers we already have are new.
@@ -138,8 +187,7 @@ pub(super) fn update_timeline(
         return;
     };
     let existing = markers.iter().len();
-    for record in snapshot_index.0.iter().skip(existing) {
-        let time_secs = record.metadata.time_ms as f32 / 1000.0;
-        commands.spawn((marker(time_secs), ChildOf(container)));
+    for index in existing..snapshot_index.0.len() {
+        commands.spawn((marker(index), ChildOf(container))).observe(on_marker_click);
     }
 }

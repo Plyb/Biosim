@@ -6,7 +6,7 @@ use bevy::{
 };
 use bevy_pancam::{PanCam, PanCamSystems};
 
-use crate::biosim_plugin::WorldComponent;
+use crate::biosim_plugin::{SimClock, WorldComponent};
 
 mod context_menu;
 mod timeline;
@@ -69,13 +69,13 @@ fn block_pan_over_ui(
 }
 
 fn update_ui_elements(
-    time: Res<Time>,
+    sim_clock: Res<SimClock>,
     mut time_readout_texts: Query<&mut Text, (With<TimeReadout>, Without<GenerationReadout>)>,
     world_query: Query<&WorldComponent>,
     mut generation_readout_texts: Query<&mut Text, (With<GenerationReadout>, Without<TimeReadout>)>,
 ) {
     for mut time_readout_text in &mut time_readout_texts {
-        let time_str = format!("{:.1} s", time.elapsed_secs());
+        let time_str = format!("{:.1} s", sim_clock.elapsed.as_secs_f32());
         time_readout_text.0 = time_str;
     }
 
