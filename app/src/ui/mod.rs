@@ -9,8 +9,10 @@ use bevy_pancam::{PanCam, PanCamSystems};
 use crate::biosim_plugin::WorldComponent;
 
 mod context_menu;
+mod timeline;
 
 use context_menu::{context_menu_and_button, update_menu_row_hover};
+use timeline::{timeline, update_timeline};
 
 const PANEL: Color = Color::srgb_u8(0xfb, 0xfb, 0xfd);
 const PANEL_RAISED: Color = Color::srgb_u8(0xee, 0xf0, 0xf5);
@@ -43,6 +45,7 @@ impl Plugin for BiosimUiPlugin {
                 update_menu_row_hover,
                 block_pan_over_ui.before(PanCamSystems),
                 update_ui_elements,
+                update_timeline,
             ));
     }
 }
@@ -105,6 +108,8 @@ fn control_bar() -> impl Scene {
             @time_readout()
             --
             @generation_readout()
+            --
+            @timeline()
             --
             @context_menu_and_button()
         ]
