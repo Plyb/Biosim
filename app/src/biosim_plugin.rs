@@ -26,7 +26,11 @@ impl Plugin for BiosimPlugin {
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .add_systems(Startup, setup)
-        .add_systems(Update, (update, block_pan_over_ui.before(PanCamSystems)));
+        .add_systems(Update, (
+            update_world,
+            save_snapshot_if_needed,
+            block_pan_over_ui.before(PanCamSystems)
+        ));
     }
 }
 
@@ -85,25 +89,12 @@ struct SnapshotManager {
     timer: Timer,
 }
 
-fn update(
-    mut materials: ResMut<Assets<WorldMaterial>>,
+fn update_world(
     mut tick_timer: ResMut<WorldTickTimer>,
     time: Res<Time>,
-    mut world_query: Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
+    mut materials: ResMut<Assets<WorldMaterial>>,
+    world_query: Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
     mut compute_shader: ResMut<BiosimComputeShader>,
-    mut snapshot_manager: ResMut<SnapshotManager>,
-
-) {
-    update_world(&mut tick_timer, &time, &mut materials, &mut world_query, &mut compute_shader);
-    save_snapshot_if_needed(&mut snapshot_manager, &mut compute_shader, &time);
-}
-
-fn update_world(
-    tick_timer: &mut WorldTickTimer,
-    time: &Time,
-    materials: &mut Assets<WorldMaterial>,
-    world_query: &mut Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
-    compute_shader: &mut ResMut<BiosimComputeShader>,
 ) {
     if !tick_timer.0.tick(time.delta()).just_finished() {
         return;
@@ -122,7 +113,7 @@ fn update_world(
             world_component.0 = tick(&world_component.0);
             compute_shader.copy_to_buffer(&world_component.0);
         } else {
-            update_world_gpu(compute_shader, &mut world_material);
+            update_world_gpu(&mut compute_shader, &mut world_material);
         };
 
         tick_span.exit();
@@ -140,9 +131,9 @@ fn update_world_gpu(
 }
 
 fn save_snapshot_if_needed(
-    snapshot_manager: &mut SnapshotManager,
-    compute_shader: &mut BiosimComputeShader,
-    time: &Time,
+   compute_shader: Res<BiosimComputeShader>,
+   mut snapshot_manager: ResMut<SnapshotManager>,
+   time: Res<Time>,
 ) {
     if !snapshot_manager.timer.tick(time.delta()).is_finished() {
         return
