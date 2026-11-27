@@ -86,7 +86,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
 
     let mut snapshot_timer = Timer::from_seconds(10.0, TimerMode::Once);
     snapshot_timer.finish();
-    commands.insert_resource(SnapshotManager { saving_handle: None, timer: snapshot_timer });
+    commands.insert_resource(SnapshotManager { saving_handle: None, timer: snapshot_timer, replaying_until: None });
 } 
 
 #[derive(Component)]
@@ -119,14 +119,20 @@ impl Material2d for WorldMaterial {
 struct SnapshotManager {
     saving_handle: Option<JoinHandle<io::Result<SnapshotRecord>>>,
     timer: Timer,
+    replaying_until: Option<Duration>,
+}
+
+impl SnapshotManager {
+    fn replay_until(&mut self, end: Duration) {
+        self.replaying_until = Some(self.replaying_until.map_or(end, |current| current.max(end)));
+        self.timer.pause();
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct SnapshotRecord {
     pub(crate) path: PathBuf,
     pub(crate) metadata: SnapshotMetadata,
-    /// Set when an earlier snapshot was loaded, so this one belongs to a run that was abandoned.
-    pub(crate) superseded: bool,
 }
 
 /// Snapshots that have finished writing to disk, oldest first.
@@ -186,13 +192,27 @@ fn save_snapshot_if_needed(
     if snapshot_manager.saving_handle.as_ref().is_some_and(|handle| handle.is_finished()) {
         let handle = snapshot_manager.saving_handle.take().unwrap();
         match handle.join().unwrap() {
-            Ok(mut record) => {
-                // A save that was still writing when an earlier snapshot was loaded belongs to the abandoned run.
-                record.superseded = Duration::from_millis(record.metadata.time_ms) > sim_clock.elapsed;
+            Ok(record) => {
+                // A save that was still writing when an earlier snapshot was loaded is ahead of the
+                // clock, so the replay has to run past it too.
+                let record_time = Duration::from_millis(record.metadata.time_ms);
+                if record_time > sim_clock.elapsed {
+                    snapshot_manager.replay_until(record_time);
+                }
                 snapshot_index.0.push(record);
             }
             Err(err) => error!("failed to save snapshot: {err}"),
         }
+    }
+
+    if let Some(end) = snapshot_manager.replaying_until {
+        if sim_clock.elapsed < end {
+            return
+        }
+        // Caught up to the last recorded snapshot; the next one is a full interval after it.
+        snapshot_manager.replaying_until = None;
+        snapshot_manager.timer.unpause();
+        snapshot_manager.timer.reset();
     }
 
     if !snapshot_manager.timer.tick(time.delta()).is_finished() {
@@ -215,7 +235,7 @@ fn save_snapshot_if_needed(
     let handle = thread::spawn(move || {
         let cells_flat = cells.flatten();
         snapshot_format::write(&path, &metadata, cells_flat.as_slice().unwrap())?;
-        Ok(SnapshotRecord { path, metadata, superseded: false })
+        Ok(SnapshotRecord { path, metadata })
     });
     snapshot_manager.saving_handle = Some(handle);
     snapshot_manager.timer.reset();
@@ -223,7 +243,7 @@ fn save_snapshot_if_needed(
 
 fn on_load_snapshot(
     load: On<LoadSnapshot>,
-    mut snapshot_index: ResMut<SnapshotIndex>,
+    snapshot_index: Res<SnapshotIndex>,
     mut loaded_snapshot: ResMut<LoadedSnapshot>,
     mut sim_clock: ResMut<SimClock>,
     mut tick_timer: ResMut<WorldTickTimer>,
@@ -252,10 +272,14 @@ fn on_load_snapshot(
 
     sim_clock.elapsed = Duration::from_millis(metadata.time_ms);
     tick_timer.0.reset();
-    snapshot_manager.timer.reset();
 
-    for later in snapshot_index.0.iter_mut().filter(|other| other.metadata.time_ms > metadata.time_ms) {
-        later.superseded = true;
+    let latest_recorded = snapshot_index.0.iter().map(|record| record.metadata.time_ms).max().unwrap_or(0);
+    snapshot_manager.replaying_until = None;
+    if latest_recorded > metadata.time_ms {
+        snapshot_manager.replay_until(Duration::from_millis(latest_recorded));
+    } else {
+        snapshot_manager.timer.unpause();
+        snapshot_manager.timer.reset();
     }
     loaded_snapshot.0 = Some(load.index);
 }

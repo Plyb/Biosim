@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use bevy::{
     picking::{cursor::EntityCursor, events::PointerClick},
     prelude::*,
@@ -16,12 +18,10 @@ const PLAYHEAD_HEIGHT: f32 = 16.0;
 const MIN_WIDTH: f32 = 60.0;
 // 35% accent mixed into PANEL_RAISED.
 const TRACK_FILL: Color = Color::srgb_u8(0xc0, 0xb6, 0xe4);
-const SUPERSEDED_ALPHA: f32 = 0.35;
-// Leaves room past the latest marker so it isn't clipped at the right edge.
-const MARKER_HEADROOM: f32 = 1.04;
+const AHEAD_OF_PLAYHEAD_ALPHA: f32 = 0.35;
 
-// The timeline always spans at least this long, and keeps some headroom past the current time
-// so the playhead doesn't sit flush against the right edge.
+// The timeline always spans at least this long, and keeps some headroom past the furthest point
+// reached so the playhead doesn't sit flush against the right edge.
 const MIN_SPAN_SECS: f32 = 60.0;
 const HEADROOM: f32 = 1.08;
 
@@ -127,11 +127,11 @@ fn on_marker_click(click: On<PointerClick>, markers: Query<&TimelineMarker>, mut
     }
 }
 
-fn marker_colors(index: usize, superseded: bool, loaded: Option<usize>) -> (Color, Color) {
+fn marker_colors(index: usize, ahead_of_playhead: bool, loaded: Option<usize>) -> (Color, Color) {
     if loaded == Some(index) {
         (ACCENT, ACCENT)
-    } else if superseded {
-        (PANEL, TEXT_COLOR.with_alpha(SUPERSEDED_ALPHA))
+    } else if ahead_of_playhead {
+        (PANEL, TEXT_COLOR.with_alpha(AHEAD_OF_PLAYHEAD_ALPHA))
     } else {
         (PANEL, TEXT_COLOR)
     }
@@ -149,13 +149,13 @@ pub(super) fn update_timeline(
     mut fills: Query<&mut Node, (With<TimelineFill>, Without<TimelinePlayhead>)>,
     mut playheads: Query<&mut Node, (With<TimelinePlayhead>, Without<TimelineFill>)>,
     mut commands: Commands,
+    mut furthest_reached: Local<f32>,
 ) {
     let now = sim_clock.elapsed.as_secs_f32();
-    // Superseded snapshots can be later than now, so the span has to cover them too.
-    let latest_snapshot = snapshot_index.0.iter()
-        .map(|record| record.metadata.time_ms as f32 / 1000.0)
-        .fold(0.0, f32::max);
-    let span = (now * HEADROOM).max(latest_snapshot * MARKER_HEADROOM).max(MIN_SPAN_SECS);
+    // Scaling to the furthest point reached rather than to now keeps the timeline from snapping
+    // when rewinding. Every snapshot was saved at a point the playhead reached, so this covers them too.
+    *furthest_reached = furthest_reached.max(now);
+    let span = (*furthest_reached * HEADROOM).max(MIN_SPAN_SECS);
     let now_percent = percent(now / span * 100.0);
 
     for mut fill in &mut fills {
@@ -177,7 +177,9 @@ pub(super) fn update_timeline(
             node.border = UiRect::all(px(border_width));
         }
 
-        let (background, border) = marker_colors(marker.index, record.superseded, loaded_snapshot.0);
+        // Snapshots past the playhead are ones a replay hasn't reached yet.
+        let ahead_of_playhead = Duration::from_millis(record.metadata.time_ms) > sim_clock.elapsed;
+        let (background, border) = marker_colors(marker.index, ahead_of_playhead, loaded_snapshot.0);
         background_color.set_if_neq(BackgroundColor(background));
         border_color.set_if_neq(BorderColor::all(border));
     }
