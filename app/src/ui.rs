@@ -1,4 +1,4 @@
-use bevy::{prelude::*, text::FontSourceTemplate};
+use bevy::{picking::{cursor::EntityCursor, hover::Hovered}, prelude::*, text::FontSourceTemplate, window::SystemCursorIcon};
 
 const PANEL: Color = Color::srgb_u8(0xfb, 0xfb, 0xfd);
 const PANEL_RAISED: Color = Color::srgb_u8(0xee, 0xf0, 0xf5);
@@ -6,6 +6,7 @@ const LINE: Color = Color::srgb_u8(0xd6, 0xd9, 0xe3);
 const TEXT_COLOR: Color = Color::srgb_u8(0x1f, 0x23, 0x33);
 const TEXT_DIM: Color = Color::srgb_u8(0x6b, 0x70, 0x83);
 const ACCENT: Color = Color::srgb_u8(0x6a, 0x4b, 0xc4);
+const ACCENT_HOVER: Color = Color::srgb_u8(0x72, 0x51, 0xd4);
 const ON_ACCENT: Color = Color::srgb_u8(0xff, 0xff, 0xff);
 
 const RADIUS: f32 = 14.0;
@@ -14,8 +15,11 @@ const GAP: f32 = 16.0;
 const LABEL_GAP: f32 = 6.0;
 const FONT_SIZE: f32 = 14.0;
 const LABEL_FONT_SIZE: f32 = 11.0;
+
+
 const FONT: &str = "fonts/InstrumentSans-Regular.ttf";
 const MONO_FONT: &str = "fonts/IBMPlexMono-Medium.ttf";
+const HAMBURGER_ICON: &str = "icons/menu.png";
 
 pub fn control_bar() -> impl Scene {
     bsn! {
@@ -32,14 +36,16 @@ pub fn control_bar() -> impl Scene {
         BackgroundColor(PANEL)
         BorderColor::all(LINE)
         Children [
-            @readout("t", time_readout())
+            @time_readout()
             --
-            @readout("gen", generation_readout())
+            @generation_readout()
+            --
+            @context_menu()
         ]
     }
 }
 
-fn readout(label_text: &str, value_scene: impl Scene) -> impl Scene {
+fn readout(label_text: &str, initial_value: &str, marker_component: impl Component + Clone + Unpin) -> impl Scene {
     bsn! {
         Node {
             flex_direction: FlexDirection::Row,
@@ -49,7 +55,7 @@ fn readout(label_text: &str, value_scene: impl Scene) -> impl Scene {
         Children [
             @label(label_text.to_string())
             --
-            @value_scene
+            @readout_value(initial_value.to_string(), marker_component)
         ]
     }
 }
@@ -65,32 +71,112 @@ fn label(text: String) -> impl Scene {
     }
 }
 
-#[derive(Component, Clone, Default)]
-pub struct TimeReadout;
-
-fn time_readout() -> impl Scene {
+fn readout_value(initial_value: String, marker_component: impl Component + Clone + Unpin) -> impl Scene {
     bsn! {
-        Text::new("0.0s")
+        Text::new(initial_value)
         TextFont {
             font: FontSourceTemplate::Handle(MONO_FONT),
             font_size: FONT_SIZE
         }
         TextColor(TEXT_COLOR)
-        TimeReadout
+        marker_component
     }
+}
+
+#[derive(Component, Clone, Default)]
+pub struct TimeReadout;
+
+fn time_readout() -> impl Scene {
+    readout("t", "0.0 s", TimeReadout)
 }
 
 #[derive(Component, Clone, Default)]
 pub struct GenerationReadout;
 
 fn generation_readout() -> impl Scene {
+    readout("gen", "0", GenerationReadout)
+}
+
+#[derive(Component, Clone, Copy, Default)]
+pub enum ButtonVariant { #[default] Secondary, Primary }
+
+struct ButtonStyling {
+    background_color: Color,
+    border_color: Color
+}
+
+fn normal_button_styling(variant: &ButtonVariant) -> ButtonStyling {
+    let background_color = match variant {
+        ButtonVariant::Primary => ACCENT,
+        ButtonVariant::Secondary => PANEL_RAISED,
+    };
+    let border_color = match variant {
+        ButtonVariant::Primary => ACCENT,
+        ButtonVariant::Secondary => TEXT_DIM,
+    };
+    ButtonStyling { background_color, border_color }
+}
+
+fn hovered_button_styling(variant: &ButtonVariant) -> ButtonStyling {
+    let background_color = match variant {
+        ButtonVariant::Primary => ACCENT_HOVER,
+        ButtonVariant::Secondary => PANEL_RAISED,
+    };
+    let border_color = match variant {
+        ButtonVariant::Primary => ACCENT_HOVER,
+        ButtonVariant::Secondary => LINE,
+    };
+    ButtonStyling { background_color, border_color }
+}
+
+fn circle_button(icon_path: &'static str, variant: &ButtonVariant) -> impl Scene {
+    let ButtonStyling { background_color, border_color } = normal_button_styling(variant);
+    let icon_tint = match variant {
+        ButtonVariant::Primary => PANEL,
+        ButtonVariant::Secondary => TEXT_COLOR,
+    };
     bsn! {
-        Text::new("0")
-        TextFont {
-            font: FontSourceTemplate::Handle(MONO_FONT),
-            font_size: FONT_SIZE
+        Node {
+            border_radius: BorderRadius::MAX,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            height: Val::Px(ROW_HEIGHT),
+            width: Val::Px(ROW_HEIGHT),
+            border: UiRect::all(px(1.0)),
         }
-        TextColor(TEXT_COLOR)
-        GenerationReadout
+        BackgroundColor(background_color)
+        BorderColor::all(border_color)
+        Hovered
+        EntityCursor::System(SystemCursorIcon::Pointer)
+        ButtonVariant
+        Children [
+            @icon(icon_path, icon_tint)
+        ]
+    }
+}
+
+fn icon(path: &'static str, tint: Color) -> impl Scene {
+    bsn! {
+        Node { width: px(14), height: px(14) }
+        ImageNode {
+            image: path,
+            color: tint,
+        }
+    }
+}
+
+fn context_menu() -> impl Scene {
+    circle_button(HAMBURGER_ICON, &ButtonVariant::Secondary)
+}
+
+pub fn update_button_hover(
+    mut buttons: Query<(&Hovered, &ButtonVariant, &mut BackgroundColor, &mut BorderColor), Changed<Hovered>>,
+) {
+    for (hovered, variant, mut background_color, mut border_color) in &mut buttons {
+        let ButtonStyling { background_color: new_background_color, border_color : new_border_color } =
+            if hovered.0 { normal_button_styling(variant) } else { hovered_button_styling(variant) };
+        background_color.0 = new_background_color;
+        border_color.set_all(new_border_color);
+
     }
 }
