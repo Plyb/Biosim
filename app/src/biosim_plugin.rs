@@ -6,7 +6,7 @@ use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadat
 use bytemuck::cast_slice;
 use ndarray::s;
 
-use crate::{ui::TimeReadout, world::{new_random, tick_cells}};
+use crate::{ui::{GenerationReadout, TimeReadout}, world::{new_random, tick_cells}};
 use crate::compute_shader::BiosimComputeShader;
 use crate::ui::control_bar;
 use bevy::prelude::*;
@@ -189,10 +189,18 @@ fn block_pan_over_ui(
 
 fn update_ui_elements(
     time: Res<Time>,
-    mut time_readout_texts: Query<&mut Text, With<TimeReadout>>,
+    mut time_readout_texts: Query<&mut Text, (With<TimeReadout>, Without<GenerationReadout>)>,
+    world_query: Query<&WorldComponent>,
+    mut generation_readout_texts: Query<&mut Text, (With<GenerationReadout>, Without<TimeReadout>)>,
 ) {
     for mut time_readout_text in &mut time_readout_texts {
-        let time_str = format!("{:.1}s", time.elapsed_secs());
+        let time_str = format!("{:.1} s", time.elapsed_secs());
         time_readout_text.0 = time_str;
+    }
+
+    for world_component in &world_query {
+        for mut generation_readout_text in &mut generation_readout_texts {
+            generation_readout_text.0 = format!("{}", world_component.metadata.generation)
+        }
     }
 }
