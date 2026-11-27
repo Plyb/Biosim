@@ -1,6 +1,6 @@
 use std::{path::Path, thread::{self, JoinHandle}};
 
-use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
+use bevy::{asset::{uuid_handle}, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
 use biosim_core::{world::Cell, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
 use bytemuck::cast_slice;
@@ -25,7 +25,7 @@ impl Plugin for BiosimPlugin {
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
         .add_systems(Startup, setup)
-        .add_systems(Update, update_world);
+        .add_systems(Update, update);
     }
 }
 
@@ -55,7 +55,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     std::fs::remove_dir_all(SNAPSHOT_PATH).unwrap();
     std::fs::create_dir(SNAPSHOT_PATH).unwrap();
 
-    commands.insert_resource(SnapshotManager { saving_handle: None });
+    let mut snapshot_timer = Timer::from_seconds(10.0, TimerMode::Once);
+    snapshot_timer.finish();
+    commands.insert_resource(SnapshotManager { saving_handle: None, timer: snapshot_timer });
 } 
 
 #[derive(Component)]
@@ -75,23 +77,37 @@ impl Material2d for WorldMaterial {
 
 #[derive(Resource)]
 struct SnapshotManager {
-    saving_handle: Option<JoinHandle<()>>
+    saving_handle: Option<JoinHandle<()>>,
+    timer: Timer,
 }
 
-fn update_world(
+fn update(
     mut materials: ResMut<Assets<WorldMaterial>>,
-    mut timer: ResMut<WorldTickTimer>,
+    mut tick_timer: ResMut<WorldTickTimer>,
     time: Res<Time>,
     mut world_query: Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
     mut compute_shader: ResMut<BiosimComputeShader>,
     mut snapshot_manager: ResMut<SnapshotManager>,
+
 ) {
-    if !timer.0.tick(time.delta()).just_finished() {
+    update_world(&mut tick_timer, &time, &mut materials, &mut world_query, &mut compute_shader);
+    save_snapshot_if_needed(&mut snapshot_manager, &mut compute_shader, &time);
+}
+
+fn update_world(
+    tick_timer: &mut WorldTickTimer,
+    time: &Time,
+    materials: &mut Assets<WorldMaterial>,
+    world_query: &mut Query<(&mut WorldComponent, &MeshMaterial2d<WorldMaterial>)>,
+    compute_shader: &mut ResMut<BiosimComputeShader>,
+) {
+    if !tick_timer.0.tick(time.delta()).just_finished() {
         return;
     }
+    
     let _true_update_world_span = info_span!("update_world_past_timer").entered();
 
-    for (mut world_component, mesh_handle) in &mut world_query {
+    for (mut world_component, mesh_handle) in world_query {
         let Some(mut world_material) = materials.get_mut(mesh_handle.id()) else {
             break;
         };
@@ -102,28 +118,46 @@ fn update_world(
             world_component.0 = tick(&world_component.0);
             compute_shader.copy_to_buffer(&world_component.0);
         } else {
-            compute_shader.dispatch();
-            compute_shader.swap_buffers();
-            world_material.buffer = compute_shader.get_cells_buffer();
-
-            let should_save_snapshot = match &snapshot_manager.saving_handle {
-                Some(saving_handle) => saving_handle.is_finished(),
-                None => true,
-            };
-            if should_save_snapshot {
-                let cells = compute_shader.read_back(s![..,..]);
-                let timestamp = time.elapsed().as_millis();
-                let handle = thread::spawn(move || {
-                    let cells_flat = cells.flatten();
-                    let slice = cells_flat.as_slice().unwrap();
-                    let bytes: &[u8] = cast_slice(slice);
-                    std::fs::write(Path::new(SNAPSHOT_PATH).join(&timestamp.to_string()), bytes).unwrap();
-                });
-                snapshot_manager.saving_handle = Some(handle);
-            }
-            
+            update_world_gpu(compute_shader, &mut world_material);
         };
 
         tick_span.exit();
   }
+}
+
+fn update_world_gpu(
+    compute_shader: &mut BiosimComputeShader,
+    world_material: &mut WorldMaterial,
+) {
+    compute_shader.dispatch();
+    compute_shader.swap_buffers();
+    world_material.buffer = compute_shader.get_cells_buffer();
+
+}
+
+fn save_snapshot_if_needed(
+    snapshot_manager: &mut SnapshotManager,
+    compute_shader: &mut BiosimComputeShader,
+    time: &Time,
+) {
+    if !snapshot_manager.timer.tick(time.delta()).is_finished() {
+        return
+    }
+
+    let should_save_snapshot = match &snapshot_manager.saving_handle {
+        Some(saving_handle) => saving_handle.is_finished(),
+        None => true,
+    };
+    if should_save_snapshot {
+        let cells = compute_shader.read_back(s![..,..]);
+        let timestamp = time.elapsed().as_millis();
+        let handle = thread::spawn(move || {
+            let cells_flat = cells.flatten();
+            let slice = cells_flat.as_slice().unwrap();
+            let bytes: &[u8] = cast_slice(slice);
+            std::fs::write(Path::new(SNAPSHOT_PATH).join(&timestamp.to_string()), bytes).unwrap();
+        });
+        snapshot_manager.saving_handle = Some(handle);
+        snapshot_manager.timer.reset();
+    }
 }
