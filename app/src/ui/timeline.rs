@@ -72,6 +72,9 @@ pub(super) fn timeline() -> impl Scene {
                 top: px(0),
                 bottom: px(0),
             }
+            // Rounding each marker to whole pixels separately makes their spacing jitter as the
+            // timeline rescales; unrounded, they all slide together.
+            LayoutConfig { use_rounding: false }
             TimelineMarkers
             --
             Node {
