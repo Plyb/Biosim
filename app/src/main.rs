@@ -1,8 +1,9 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use bevy::{picking::cursor::CursorIconPlugin, prelude::*};
+use bevy::prelude::*;
 
 use biosim_plugin::BiosimPlugin;
+use ui::BiosimUiPlugin;
 
 mod world;
 mod biosim_plugin;
@@ -11,7 +12,7 @@ mod ui;
 
 fn main() {
     App::new()
-        .add_plugins((DefaultPlugins, CursorIconPlugin, BiosimPlugin))
+        .add_plugins((DefaultPlugins, BiosimPlugin, BiosimUiPlugin))
         .run();
 }
 
