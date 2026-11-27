@@ -1,4 +1,5 @@
-use biosim_core::{world::{get_index, Cell, WorldCoord, WorldCursor}, WORLD_WIDTH};
+use biosim_core::{WORLD_WIDTH, world::{Cell, WorldCoord, WorldCursor, get_index}};
+
 
 pub fn new_random() -> Vec<Cell> {
     let mut cells: Vec<Cell> = Vec::with_capacity(WORLD_WIDTH * WORLD_WIDTH);
@@ -10,7 +11,7 @@ pub fn new_random() -> Vec<Cell> {
     cells
 }
 
-pub fn tick(cells: &Vec<Cell>) -> Vec<Cell> {
+pub fn tick_cells(cells: &Vec<Cell>) -> Vec<Cell> {
     let mut new_cells : Vec<Cell> = vec![Cell::Dead; WORLD_WIDTH * WORLD_WIDTH];
 
     for x in 0..WORLD_WIDTH {

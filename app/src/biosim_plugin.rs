@@ -2,11 +2,11 @@ use std::{path::Path, thread::{self, JoinHandle}};
 
 use bevy::{asset::uuid_handle, picking::hover::HoverMap, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin, PanCamSystems};
-use biosim_core::{world::Cell, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
+use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadata}};
 use bytemuck::cast_slice;
 use ndarray::s;
 
-use crate::{ui::TimeReadout, world::{new_random, tick}};
+use crate::{ui::TimeReadout, world::{new_random, tick_cells}};
 use crate::compute_shader::BiosimComputeShader;
 use crate::ui::control_bar;
 use bevy::prelude::*;
@@ -44,11 +44,10 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     commands.spawn(Camera2d)
         .insert(PanCam::default());
 
-    let cells = new_random();
-    let world_component = WorldComponent(cells);
+    let world_component = WorldComponent::new();
 
     let compute_shader = BiosimComputeShader::new(WORLD_WIDTH * WORLD_WIDTH, render_device.clone(), render_queue.clone());
-    compute_shader.copy_to_buffer(&world_component.0);
+    compute_shader.copy_to_buffer(&world_component.cells);
 
     let world_material = WorldMaterial { buffer: compute_shader.get_cells_buffer() };
     commands.insert_resource(compute_shader);
@@ -70,8 +69,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
 } 
 
 #[derive(Component)]
-struct WorldComponent(Vec<Cell>);
+struct WorldComponent {
+    cells: Vec<Cell>,
+    metadata: WorldMetadata,
+}
 
+impl WorldComponent {
+    pub fn new() -> Self {
+        Self {
+            cells: new_random(),
+            metadata: WorldMetadata { generation: 0 }
+        }
+    }
+}
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 struct WorldMaterial {
     #[storage(0, read_only, buffer)]
@@ -111,11 +121,12 @@ fn update_world(
         let tick_span = info_span!("ticking").entered();
 
         if cfg!(feature = "cpu") {
-            world_component.0 = tick(&world_component.0);
-            compute_shader.copy_to_buffer(&world_component.0);
+            world_component.cells = tick_cells(&world_component.cells);
+            compute_shader.copy_to_buffer(&world_component.cells);
         } else {
             update_world_gpu(&mut compute_shader, &mut world_material);
         };
+        world_component.metadata = WorldMetadata { generation: world_component.metadata.generation + 1 };
 
         tick_span.exit();
   }

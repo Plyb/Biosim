@@ -144,3 +144,6 @@ pub fn get_index(coord: WorldCoord) -> usize {
     coord.y * WORLD_WIDTH + coord.x
 }
 
+pub struct WorldMetadata {
+    pub generation: u32
+}
