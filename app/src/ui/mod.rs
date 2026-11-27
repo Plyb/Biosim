@@ -1,9 +1,12 @@
 use bevy::{
-    picking::{cursor::{CursorIconPlugin, EntityCursor}, hover::Hovered},
+    picking::{cursor::{CursorIconPlugin, EntityCursor}, hover::{HoverMap, Hovered}},
     prelude::*,
     text::FontSourceTemplate,
     window::SystemCursorIcon,
 };
+use bevy_pancam::{PanCam, PanCamSystems};
+
+use crate::biosim_plugin::WorldComponent;
 
 mod context_menu;
 
@@ -34,11 +37,57 @@ pub struct BiosimUiPlugin;
 impl Plugin for BiosimUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(CursorIconPlugin)
-            .add_systems(Update, (update_button_hover, update_menu_row_hover));
+            .add_systems(Startup, spawn_control_bar)
+            .add_systems(Update, (
+                update_button_hover,
+                update_menu_row_hover,
+                block_pan_over_ui.before(PanCamSystems),
+                update_ui_elements,
+            ));
     }
 }
 
-pub fn control_bar() -> impl Scene {
+fn pointer_over_ui(hover_map: &HoverMap, nodes: &Query<(), With<Node>>) -> bool {
+    hover_map.values().flat_map(|hits| hits.keys()).any(|e| nodes.contains(*e))
+}
+
+fn block_pan_over_ui(
+    mouse: Res<ButtonInput<MouseButton>>,
+    hover_map: Res<HoverMap>,
+    nodes: Query<(), With<Node>>,
+    mut cams: Query<&mut PanCam>,
+) {
+    for mut cam in &mut cams {
+        let held = cam.grab_buttons.iter().any(|b| mouse.pressed(*b) && !mouse.just_pressed(*b));
+        if !held {
+            cam.enabled = !pointer_over_ui(&hover_map, &nodes);
+        }
+    }
+}
+
+fn update_ui_elements(
+    time: Res<Time>,
+    mut time_readout_texts: Query<&mut Text, (With<TimeReadout>, Without<GenerationReadout>)>,
+    world_query: Query<&WorldComponent>,
+    mut generation_readout_texts: Query<&mut Text, (With<GenerationReadout>, Without<TimeReadout>)>,
+) {
+    for mut time_readout_text in &mut time_readout_texts {
+        let time_str = format!("{:.1} s", time.elapsed_secs());
+        time_readout_text.0 = time_str;
+    }
+
+    for world_component in &world_query {
+        for mut generation_readout_text in &mut generation_readout_texts {
+            generation_readout_text.0 = format!("{}", world_component.metadata.generation)
+        }
+    }
+}
+
+fn spawn_control_bar(mut commands: Commands) {
+    commands.spawn_scene(control_bar());
+}
+
+fn control_bar() -> impl Scene {
     bsn! {
         Node {
             position_type: PositionType::Absolute,

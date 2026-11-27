@@ -1,14 +1,13 @@
 use std::{path::Path, thread::{self, JoinHandle}};
 
-use bevy::{asset::uuid_handle, picking::hover::HoverMap, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
-use bevy_pancam::{PanCam, PanCamPlugin, PanCamSystems};
+use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
+use bevy_pancam::{PanCam, PanCamPlugin};
 use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadata}};
 use bytemuck::cast_slice;
 use ndarray::s;
 
-use crate::{ui::{GenerationReadout, TimeReadout}, world::{new_random, tick_cells}};
+use crate::world::{new_random, tick_cells};
 use crate::compute_shader::BiosimComputeShader;
-use crate::ui::control_bar;
 use bevy::prelude::*;
 
 
@@ -29,8 +28,6 @@ impl Plugin for BiosimPlugin {
         .add_systems(Update, (
             update_world,
             save_snapshot_if_needed,
-            block_pan_over_ui.before(PanCamSystems),
-            update_ui_elements,
         ));
     }
 }
@@ -58,8 +55,6 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     )).insert(world_component);
 
 
-    commands.spawn_scene(control_bar());
-
     std::fs::remove_dir_all(SNAPSHOT_PATH).unwrap();
     std::fs::create_dir(SNAPSHOT_PATH).unwrap();
 
@@ -69,9 +64,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
 } 
 
 #[derive(Component)]
-struct WorldComponent {
+pub(crate) struct WorldComponent {
     cells: Vec<Cell>,
-    metadata: WorldMetadata,
+    pub(crate) metadata: WorldMetadata,
 }
 
 impl WorldComponent {
@@ -169,38 +164,3 @@ fn save_snapshot_if_needed(
     }
 }
 
-fn pointer_over_ui(hover_map: &HoverMap, nodes: &Query<(), With<Node>>) -> bool {
-    hover_map.values().flat_map(|hits| hits.keys()).any(|e| nodes.contains(*e))
-}
-
-fn block_pan_over_ui(
-    mouse: Res<ButtonInput<MouseButton>>,
-    hover_map: Res<HoverMap>,
-    nodes: Query<(), With<Node>>,
-    mut cams: Query<&mut PanCam>,
-) {
-    for mut cam in &mut cams {
-        let held = cam.grab_buttons.iter().any(|b| mouse.pressed(*b) && !mouse.just_pressed(*b));
-        if !held {
-            cam.enabled = !pointer_over_ui(&hover_map, &nodes);
-        }
-    }
-}
-
-fn update_ui_elements(
-    time: Res<Time>,
-    mut time_readout_texts: Query<&mut Text, (With<TimeReadout>, Without<GenerationReadout>)>,
-    world_query: Query<&WorldComponent>,
-    mut generation_readout_texts: Query<&mut Text, (With<GenerationReadout>, Without<TimeReadout>)>,
-) {
-    for mut time_readout_text in &mut time_readout_texts {
-        let time_str = format!("{:.1} s", time.elapsed_secs());
-        time_readout_text.0 = time_str;
-    }
-
-    for world_component in &world_query {
-        for mut generation_readout_text in &mut generation_readout_texts {
-            generation_readout_text.0 = format!("{}", world_component.metadata.generation)
-        }
-    }
-}
