@@ -6,7 +6,7 @@ use biosim_core::{world::Cell, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
 use bytemuck::cast_slice;
 use ndarray::s;
 
-use crate::world::{new_random, tick};
+use crate::{ui::TimeReadout, world::{new_random, tick}};
 use crate::compute_shader::BiosimComputeShader;
 use crate::ui::control_bar;
 use bevy::prelude::*;
@@ -29,7 +29,8 @@ impl Plugin for BiosimPlugin {
         .add_systems(Update, (
             update_world,
             save_snapshot_if_needed,
-            block_pan_over_ui.before(PanCamSystems)
+            block_pan_over_ui.before(PanCamSystems),
+            update_ui_elements
         ));
     }
 }
@@ -172,5 +173,15 @@ fn block_pan_over_ui(
         if !held {
             cam.enabled = !pointer_over_ui(&hover_map, &nodes);
         }
+    }
+}
+
+fn update_ui_elements(
+    time: Res<Time>,
+    mut time_readout_texts: Query<&mut Text, With<TimeReadout>>,
+) {
+    for mut time_readout_text in &mut time_readout_texts {
+        let time_str = format!("{:.1}s", time.elapsed_secs());
+        time_readout_text.0 = time_str;
     }
 }
