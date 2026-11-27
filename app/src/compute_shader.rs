@@ -88,11 +88,11 @@ impl BiosimComputeShader {
 
             let output_data = self.staging_output_buffer.slice(..).get_mapped_range().unwrap();
 
-            let gpu_chunk_lock = info_span!("gpu_chunk").entered();
             let bytes_from_gpu = ArrayView::from_shape((WORLD_WIDTH, WORLD_WIDTH, mem::size_of::<Cell>()), &output_data).unwrap();
-            let cells_from_gpu = bytes_from_gpu.map_axis(ndarray::Axis(2), |bytes| *bytemuck::from_bytes::<Cell>(bytes.as_slice().unwrap()));
+            let mapping_span = info_span!("gpu_chunk").entered();
+            let cells_from_gpu = bytes_from_gpu.map_axis(ndarray::Axis(2), |bytes| *bytemuck::from_bytes::<Cell>(bytes.as_slice().unwrap())); // as of 2026-11-26, almost all of the time of read_back is coming from this line, but only in debug mode. On release it is much faster. It doesn't seem like it's the bytemuck (replacing it with a simple constructor is about the same speed). Current best guess is that the actual readback is happening on this line, but haven't been able to isolate that.
+            mapping_span.exit();
             let chunk_from_gpu = cells_from_gpu.slice(slice_arg);
-            gpu_chunk_lock.exit();
 
             chunk_from_gpu.into_owned()
         };
