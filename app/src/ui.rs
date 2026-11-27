@@ -231,6 +231,9 @@ fn context_menu() -> impl Scene {
     }
 }
 
+#[derive(Component, Clone, Default)]
+pub struct MenuRow;
+
 fn menu_row(text: &'static str) -> impl Scene {
     bsn! {
         Node {
@@ -242,22 +245,25 @@ fn menu_row(text: &'static str) -> impl Scene {
             border: UiRect::all(px(1)),
             border_radius: BorderRadius::all(px(MENU_ROW_RADIUS)),
         }
+        BackgroundColor(Color::NONE)
+        BorderColor::all(Color::NONE)
         // Menu popups only stay open while something inside them has focus.
         MenuItem
+        MenuRow
         TabIndex(0)
         Hovered
         EntityCursor::System(SystemCursorIcon::Pointer)
         Children [
             Text::new("‹")
             TextFont {
-                font: FontSourceTemplate::Handle(FONT),
+                font: FontSourceTemplate::Handle(MONO_FONT),
                 font_size: FONT_SIZE
             }
             TextColor(TEXT_DIM)
             --
             Text::new(text)
             TextFont {
-                font: FontSourceTemplate::Handle(MONO_FONT),
+                font: FontSourceTemplate::Handle(FONT),
                 font_size: FONT_SIZE
             }
             TextColor(TEXT_COLOR)
@@ -316,5 +322,16 @@ pub fn update_button_hover(
         background_color.0 = new_background_color;
         border_color.set_all(new_border_color);
 
+    }
+}
+
+pub fn update_menu_row_hover(
+    mut rows: Query<(&Hovered, &mut BackgroundColor, &mut BorderColor), (With<MenuRow>, Changed<Hovered>)>,
+) {
+    for (hovered, mut background_color, mut border_color) in &mut rows {
+        let (new_background_color, new_border_color) =
+            if hovered.0 { (PANEL_RAISED, LINE) } else { (Color::NONE, Color::NONE) };
+        background_color.0 = new_background_color;
+        border_color.set_all(new_border_color);
     }
 }

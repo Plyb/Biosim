@@ -6,7 +6,7 @@ use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadat
 use bytemuck::cast_slice;
 use ndarray::s;
 
-use crate::{ui::{GenerationReadout, TimeReadout, update_button_hover}, world::{new_random, tick_cells}};
+use crate::{ui::{GenerationReadout, TimeReadout, update_button_hover, update_menu_row_hover}, world::{new_random, tick_cells}};
 use crate::compute_shader::BiosimComputeShader;
 use crate::ui::control_bar;
 use bevy::prelude::*;
@@ -32,6 +32,7 @@ impl Plugin for BiosimPlugin {
             block_pan_over_ui.before(PanCamSystems),
             update_ui_elements,
             update_button_hover,
+            update_menu_row_hover,
         ));
     }
 }
