@@ -1,11 +1,11 @@
-use std::{path::Path, thread::{self, JoinHandle}};
+use std::{io, path::{Path, PathBuf}, thread::{self, JoinHandle}};
 
 use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
 use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadata}};
-use bytemuck::cast_slice;
 use ndarray::s;
 
+use crate::snapshot_format::{self, SnapshotMetadata};
 use crate::world::{new_random, tick_cells};
 use crate::compute_shader::BiosimComputeShader;
 use bevy::prelude::*;
@@ -24,6 +24,7 @@ impl Plugin for BiosimPlugin {
 
         app.add_plugins((PanCamPlugin::default(), Material2dPlugin::<WorldMaterial>::default()))
         .insert_resource(WorldTickTimer(Timer::from_seconds(0.5, TimerMode::Repeating)))
+        .init_resource::<SnapshotIndex>()
         .add_systems(Startup, setup)
         .add_systems(Update, (
             update_world,
@@ -91,9 +92,19 @@ impl Material2d for WorldMaterial {
 
 #[derive(Resource)]
 struct SnapshotManager {
-    saving_handle: Option<JoinHandle<()>>,
+    saving_handle: Option<JoinHandle<io::Result<SnapshotRecord>>>,
     timer: Timer,
 }
+
+#[derive(Clone, Debug)]
+pub(crate) struct SnapshotRecord {
+    pub(crate) path: PathBuf,
+    pub(crate) metadata: SnapshotMetadata,
+}
+
+/// Snapshots that have finished writing to disk, oldest first.
+#[derive(Resource, Default)]
+pub(crate) struct SnapshotIndex(pub(crate) Vec<SnapshotRecord>);
 
 fn update_world(
     mut tick_timer: ResMut<WorldTickTimer>,
@@ -140,27 +151,41 @@ fn update_world_gpu(
 fn save_snapshot_if_needed(
    compute_shader: Res<BiosimComputeShader>,
    mut snapshot_manager: ResMut<SnapshotManager>,
+   mut snapshot_index: ResMut<SnapshotIndex>,
+   world_query: Query<&WorldComponent>,
    time: Res<Time>,
 ) {
+    if snapshot_manager.saving_handle.as_ref().is_some_and(|handle| handle.is_finished()) {
+        let handle = snapshot_manager.saving_handle.take().unwrap();
+        match handle.join().unwrap() {
+            Ok(record) => snapshot_index.0.push(record),
+            Err(err) => error!("failed to save snapshot: {err}"),
+        }
+    }
+
     if !snapshot_manager.timer.tick(time.delta()).is_finished() {
         return
     }
-
-    let should_save_snapshot = match &snapshot_manager.saving_handle {
-        Some(saving_handle) => saving_handle.is_finished(),
-        None => true,
-    };
-    if should_save_snapshot {
-        let cells = compute_shader.read_back(s![..,..]);
-        let timestamp = time.elapsed().as_millis();
-        let handle = thread::spawn(move || {
-            let cells_flat = cells.flatten();
-            let slice = cells_flat.as_slice().unwrap();
-            let bytes: &[u8] = cast_slice(slice);
-            std::fs::write(Path::new(SNAPSHOT_PATH).join(&timestamp.to_string()), bytes).unwrap();
-        });
-        snapshot_manager.saving_handle = Some(handle);
-        snapshot_manager.timer.reset();
+    if snapshot_manager.saving_handle.is_some() {
+        return
     }
+    let Ok(world_component) = world_query.single() else {
+        return
+    };
+
+    // Read back the cells and the generation in the same system so they always describe the same tick.
+    let cells = compute_shader.read_back(s![..,..]);
+    let metadata = SnapshotMetadata {
+        time_ms: time.elapsed().as_millis() as u64,
+        generation: world_component.metadata.generation,
+    };
+    let path = Path::new(SNAPSHOT_PATH).join(metadata.time_ms.to_string());
+    let handle = thread::spawn(move || {
+        let cells_flat = cells.flatten();
+        snapshot_format::write(&path, &metadata, cells_flat.as_slice().unwrap())?;
+        Ok(SnapshotRecord { path, metadata })
+    });
+    snapshot_manager.saving_handle = Some(handle);
+    snapshot_manager.timer.reset();
 }
 

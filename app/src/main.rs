@@ -8,6 +8,7 @@ use ui::BiosimUiPlugin;
 mod world;
 mod biosim_plugin;
 mod compute_shader;
+mod snapshot_format;
 mod ui;
 
 fn main() {
