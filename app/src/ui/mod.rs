@@ -11,9 +11,11 @@ use unit_prefix::NumberPrefix;
 use crate::biosim_plugin::{SimClock, WorldComponent};
 
 mod context_menu;
+mod pause_button;
 mod timeline;
 
 use context_menu::{context_menu_and_button, update_menu_row_hover};
+use pause_button::{pause_button, update_pause_icon};
 use timeline::{timeline, update_timeline};
 
 const PANEL: Color = Color::srgb_u8(0xfb, 0xfb, 0xfd);
@@ -48,6 +50,7 @@ impl Plugin for BiosimUiPlugin {
                 block_pan_over_ui.before(PanCamSystems),
                 update_ui_elements,
                 update_timeline,
+                update_pause_icon,
             ));
     }
 }
@@ -111,6 +114,8 @@ fn control_bar() -> impl Scene {
         BackgroundColor(PANEL)
         BorderColor::all(LINE)
         Children [
+            @pause_button()
+            --
             @time_readout()
             --
             @generation_readout()
@@ -212,6 +217,12 @@ fn circle_button(icon_path: &'static str, variant: ButtonVariant) -> impl Scene 
         ButtonVariant::Primary => PANEL,
         ButtonVariant::Secondary => TEXT_COLOR,
     };
+    // Bevy draws the background inside the border, so a fill and border of the same color leave
+    // a faint seam where their antialiased edges meet. Primary buttons are drawn by the fill alone.
+    let border_width = match variant {
+        ButtonVariant::Primary => 0.0,
+        ButtonVariant::Secondary => 1.0,
+    };
     bsn! {
         Node {
             border_radius: BorderRadius::MAX,
@@ -219,7 +230,7 @@ fn circle_button(icon_path: &'static str, variant: ButtonVariant) -> impl Scene 
             align_items: AlignItems::Center,
             height: Val::Px(ROW_HEIGHT),
             width: Val::Px(ROW_HEIGHT),
-            border: UiRect::all(px(1.0)),
+            border: UiRect::all(px(border_width)),
         }
         BackgroundColor(background_color)
         BorderColor::all(border_color)
