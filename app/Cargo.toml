@@ -10,6 +10,8 @@ bevy_pancam = "0.22"
 biosim-core = { path = "../biosim-core"}
 ndarray = "0.17"
 bytemuck = "1.23.2"
+duration-breakdown = "0.2.0"
+unit-prefix  = "0.5.2"
 
 [build-dependencies]
 cargo-gpu-install = "0.11"

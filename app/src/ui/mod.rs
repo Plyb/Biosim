@@ -5,6 +5,8 @@ use bevy::{
     window::SystemCursorIcon,
 };
 use bevy_pancam::{PanCam, PanCamSystems};
+use duration_breakdown::DurationBreakdown;
+use unit_prefix::NumberPrefix;
 
 use crate::biosim_plugin::{SimClock, WorldComponent};
 
@@ -75,13 +77,17 @@ fn update_ui_elements(
     mut generation_readout_texts: Query<&mut Text, (With<GenerationReadout>, Without<TimeReadout>)>,
 ) {
     for mut time_readout_text in &mut time_readout_texts {
-        let time_str = format!("{:.1} s", sim_clock.elapsed.as_secs_f32());
+        let breakdown = DurationBreakdown::from(sim_clock.elapsed);
+        let time_str = format!("{}d {:02}h {:02}m {:02}s", breakdown.days(), breakdown.hours(), breakdown.minutes(), breakdown.seconds());
         time_readout_text.0 = time_str;
     }
 
     for world_component in &world_query {
         for mut generation_readout_text in &mut generation_readout_texts {
-            generation_readout_text.0 = format!("{}", world_component.metadata.generation)
+            generation_readout_text.0 = match NumberPrefix::decimal(world_component.metadata.generation as f64) {
+                NumberPrefix::Standalone(generations) => format!("{:04}", generations),
+                NumberPrefix::Prefixed(prefix, n) => format!("{:03}{}", n as u16, prefix),
+            };
         }
     }
 }

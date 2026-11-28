@@ -1,3 +1,2 @@
-- time and generation readouts should be fixed width
 - switch how the hex grid is rendered so it's less stretched out
 - add pause button
