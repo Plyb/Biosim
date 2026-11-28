@@ -1,38 +1,42 @@
 use libm::floorf;
 
-use crate::{world::WorldCoord, WORLD_WIDTH, WORLD_WIDTH_MULTIPLER};
+use crate::{util::DOption, world::WorldCoord, MESH_HEIGHT, MESH_WIDTH, WORLD_WIDTH};
 
-pub fn uv_to_hexel_coord(u: f32, v: f32) -> WorldCoord {
-    let world_width = WORLD_WIDTH as f32;
-    let u = u * (WORLD_WIDTH_MULTIPLER / 2.0);
-    let v = v;
-    
-    let mut column = floorf(u * world_width) as u32;
-    let in_even_column = column % 2 == 0;
-    let offset = if in_even_column { 0.0 } else { 0.5 };
-    let mut row = floorf(0.5 * v * world_width - offset) as u32;
+// World units are hexagon widths (edge to edge).
+const SQRT_3: f32 = 1.732_050_8;
+pub const SIDE_LENGTH: f32 = 1.0 / SQRT_3;
+pub const BOX_HEIGHT: f32 = 1.5 * SIDE_LENGTH;
 
-    let x_in_square = u * world_width - (column as f32);
-    let y_in_square = 0.5 * v * world_width - offset - (row as f32);
-    let possibly_out_of_hex = x_in_square > 0.66667;
-    if possibly_out_of_hex {
-        let parameter_upper = y_in_square + 1.5 * x_in_square - 2.0;
-        let parameter_lower = y_in_square - 1.5 * x_in_square + 1.0;
-        if parameter_upper > 0.0 || parameter_lower < 0.0 {
-            column += 1;
-        }
-        if parameter_upper > 0.0 && !in_even_column {
-            row += 1;
-        }
-        if parameter_lower < 0.0 && in_even_column {
-            row -= 1;
-        }
+pub fn uv_to_hexel_coord(u: f32, v: f32) -> DOption<WorldCoord> {
+    let x = u * MESH_WIDTH;
+    let y = v * MESH_HEIGHT - 0.5 * SIDE_LENGTH;
+
+    let box_y = y / BOX_HEIGHT;
+    let row = floorf(box_y);
+    let box_x = x - 0.5 * row;
+    let column = floorf(box_x);
+
+    // Fractions within the box; the upper side vertices sit 2/3 of the way up.
+    let frac_x = box_x - column;
+    let frac_y = box_y - row;
+    let upper_left_edge_y = 2.0 / 3.0 + (2.0 / 3.0) * frac_x;
+    let upper_right_edge_y = 4.0 / 3.0 - (2.0 / 3.0) * frac_x;
+
+    let mut hexel_x = column as i32;
+    let mut hexel_y = row as i32;
+    if frac_y > upper_left_edge_y {
+        hexel_x -= 1;
+        hexel_y += 1;
+    } else if frac_y > upper_right_edge_y {
+        hexel_y += 1;
     }
 
-    let hexel_x: u32 = (column / 2) - row;
-    let hexel_y: u32 = row * 2 + ((if column % 2 == 0 { 0 } else { 1 }) as u32);
-
-    WorldCoord { x: hexel_x as usize, y: hexel_y as usize }
+    let width = WORLD_WIDTH as i32;
+    if hexel_x < 0 || hexel_y < 0 || hexel_x >= width || hexel_y >= width {
+        DOption::none()
+    } else {
+        DOption::some(WorldCoord { x: hexel_x as usize, y: hexel_y as usize })
+    }
 }
 
 pub fn uv_to_rect_grid_coord(u: f32, v: f32) -> WorldCoord {
@@ -42,6 +46,5 @@ pub fn uv_to_rect_grid_coord(u: f32, v: f32) -> WorldCoord {
 }
 
 pub fn world_space_to_uv(x: f32, y: f32) -> (f32, f32) {
-    let world_width = WORLD_WIDTH as f32;
-    ((x + (world_width * WORLD_WIDTH_MULTIPLER * 0.5)) / (world_width * WORLD_WIDTH_MULTIPLER), (y + (world_width * 0.5)) / world_width)
+    ((x + MESH_WIDTH * 0.5) / MESH_WIDTH, (y + MESH_HEIGHT * 0.5) / MESH_HEIGHT)
 }

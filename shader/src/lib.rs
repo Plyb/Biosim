@@ -1,7 +1,7 @@
 #![allow(unexpected_cfgs)]
 #![cfg_attr(target_arch = "spirv", no_std)]
 
-use biosim_core::{hex_grid::{uv_to_hexel_coord, uv_to_rect_grid_coord}, world::{get_index, Cell, WorldCoord, WorldCursor}, WORLD_WIDTH};
+use biosim_core::{hex_grid::{uv_to_hexel_coord, uv_to_rect_grid_coord}, util::DOption, world::{get_index, Cell, WorldCoord, WorldCursor}};
 use spirv_std::{glam::{vec4, UVec3, Vec2, Vec3, Vec4}, spirv};
 
 #[spirv(fragment)]
@@ -25,14 +25,10 @@ fn rect_grid(uv: Vec2, cells: &[Cell], output: &mut Vec4) {
 }
 
 fn hex_grid(uv: Vec2, cells: &[Cell], output: &mut Vec4) {
-    let coord = uv_to_hexel_coord(uv.x, 1.0 - uv.y);
-    let WorldCoord { x: hexel_x, y: hexel_y } = coord.clone();
-
-    if hexel_x > WORLD_WIDTH || hexel_y > WORLD_WIDTH {
-        *output = vec4(0.0, 0.0, 0.0, 0.0);
-    } else {
-        *output = cell_to_color(cells[get_index(coord)]);
-    }
+    *output = match uv_to_hexel_coord(uv.x, 1.0 - uv.y) {
+        DOption(true, coord) => cell_to_color(cells[get_index(coord)]),
+        DOption(false, _) => vec4(0.0, 0.0, 0.0, 0.0),
+    };
 }
 
 fn cell_to_color(cell: Cell) -> Vec4 {

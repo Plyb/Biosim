@@ -2,7 +2,7 @@ use std::{io, path::{Path, PathBuf}, thread::{self, JoinHandle}, time::Duration}
 
 use bevy::{asset::uuid_handle, render::{render_resource::{AsBindGroup, Buffer}, renderer::{RenderDevice, RenderQueue}}, shader::{Shader, ShaderRef}, sprite_render::{Material2d, Material2dPlugin}};
 use bevy_pancam::{PanCam, PanCamPlugin};
-use biosim_core::{WORLD_WIDTH, WORLD_WIDTH_MULTIPLER, world::{Cell, WorldMetadata}};
+use biosim_core::{WORLD_WIDTH, MESH_WIDTH, MESH_HEIGHT, world::{Cell, WorldMetadata}};
 use ndarray::s;
 
 use crate::snapshot_format::{self, SnapshotMetadata};
@@ -76,7 +76,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     commands.insert_resource(compute_shader);
 
     commands.spawn((
-        Mesh2d(meshes.add(Rectangle::from_size(Vec2 { x: WORLD_WIDTH as f32 * WORLD_WIDTH_MULTIPLER, y: WORLD_WIDTH as f32 }))),
+        Mesh2d(meshes.add(Rectangle::from_size(Vec2 { x: MESH_WIDTH, y: MESH_HEIGHT }))),
         MeshMaterial2d(materials.add(world_material)),
     )).insert(world_component);
 
